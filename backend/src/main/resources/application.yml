@@ -1,0 +1,53 @@
+spring:
+  application:
+    name: github-repository-analyzer
+  config:
+    import: "optional:file:../.env[.properties],optional:file:.env[.properties]"
+  ai:
+    model:
+      chat: google-genai
+      embedding:
+        text: google-genai
+    google:
+      genai:
+        api-key: ${GOOGLE_API_KEY:}
+        chat:
+          model: ${GEMINI_CHAT_MODEL:gemini-3.5-flash}
+          temperature: 0.2
+          max-output-tokens: ${GEMINI_ANALYSIS_MAX_OUTPUT_TOKENS:3000}
+          enable-cached-content: false
+        embedding:
+          api-key: ${GOOGLE_API_KEY:}
+          text:
+            model: ${GEMINI_EMBEDDING_MODEL:gemini-embedding-2}
+            dimensions: 768
+            auto-truncate: true
+    vectorstore:
+      pinecone:
+        api-key: ${PINECONE_API_KEY:}
+        index-name: ${PINECONE_INDEX_NAME:repo-atlas}
+
+server:
+  port: ${PORT:8080}
+  error:
+    include-message: never
+
+app:
+  github-token: ${GITHUB_TOKEN:}
+  allowed-origin: ${ALLOWED_ORIGIN:http://localhost:5173}
+  analysis-limit-per-hour: ${ANALYSIS_LIMIT_PER_HOUR:10}
+  chat-limit-per-hour: ${CHAT_LIMIT_PER_HOUR:60}
+  ingestion:
+    max-files: ${MAX_FILES:50}
+    max-file-bytes: ${MAX_FILE_BYTES:65536}
+    max-total-bytes: ${MAX_TOTAL_BYTES:524288}
+    max-tree-nodes: ${MAX_TREE_NODES:1000}
+    max-summary-characters: ${MAX_SUMMARY_CHARACTERS:120000}
+
+logging:
+  level:
+    root: INFO
+    dev.repoatlas: INFO
+    org.springframework.boot: INFO
+    org.springframework.web: INFO
+    org.springframework.ai: WARN

@@ -1,0 +1,21 @@
+# Secrets
+.env
+*.local
+
+# Java
+backend/target/
+*.class
+
+# JavaScript
+frontend/node_modules/
+frontend/dist/
+frontend/coverage/
+frontend/test-results/
+frontend/playwright-report/
+*.tsbuildinfo
+
+# Editors and OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
