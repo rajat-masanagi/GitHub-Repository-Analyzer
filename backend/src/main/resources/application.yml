@@ -28,7 +28,7 @@ spring:
         index-name: ${PINECONE_INDEX_NAME:repo-atlas}
 
 server:
-  port: ${PORT:8080}
+  port: ${PORT:8173}
   error:
     include-message: never
 
