@@ -6,6 +6,10 @@ RepoAtlas analyzes a repository without cloning it, then explains the codebase i
 
 ![RepoAtlas landing page](docs/screenshots/landing.png)
 
+## Demo
+
+[Watch the RepoAtlas demo on YouTube](https://youtu.be/y2BUwvhL0tA)
+
 ## Why RepoAtlas
 
 - **Structure:** browse a focused, interactive folder tree.
