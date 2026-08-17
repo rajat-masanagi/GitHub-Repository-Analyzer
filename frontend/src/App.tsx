@@ -270,7 +270,7 @@ export default function App() {
     <div className="app-shell">
       <header className="topbar">
         <button className="brand" type="button" onClick={reset}><Map size={22} /><span>Repo<strong>Atlas</strong></span></button>
-        <div className="topbar-note"><span className="status-dot" /> Powered by Gemini + Spring AI</div>
+        <div className="topbar-note"><span className="status-dot" /> Powered locally by Ollama + Spring AI</div>
         {completed && <button type="button" className="analyze-another" onClick={reset}><RotateCcw size={14} /> Analyze another</button>}
       </header>
 

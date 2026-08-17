@@ -5,23 +5,21 @@ spring:
     import: "optional:file:../.env[.properties],optional:file:.env[.properties]"
   ai:
     model:
-      chat: google-genai
+      chat: ollama
+      embedding: ollama
+    ollama:
+      base-url: ${OLLAMA_BASE_URL:http://localhost:11434}
+      init:
+        pull-model-strategy: never
+      chat:
+        model: ${OLLAMA_CHAT_MODEL:qwen2.5:3b-instruct}
+        temperature: 0.2
+        num-ctx: 8192
+        keep-alive: 10m
       embedding:
-        text: google-genai
-    google:
-      genai:
-        api-key: ${GOOGLE_API_KEY:}
-        chat:
-          model: ${GEMINI_CHAT_MODEL:gemini-3.5-flash}
-          temperature: 0.2
-          max-output-tokens: ${GEMINI_ANALYSIS_MAX_OUTPUT_TOKENS:3000}
-          enable-cached-content: false
-        embedding:
-          api-key: ${GOOGLE_API_KEY:}
-          text:
-            model: ${GEMINI_EMBEDDING_MODEL:gemini-embedding-2}
-            dimensions: 768
-            auto-truncate: true
+        model: ${OLLAMA_EMBEDDING_MODEL:nomic-embed-text:v1.5}
+        truncate: true
+        keep-alive: 10m
     vectorstore:
       pinecone:
         api-key: ${PINECONE_API_KEY:}
@@ -43,6 +41,10 @@ app:
     max-total-bytes: ${MAX_TOTAL_BYTES:524288}
     max-tree-nodes: ${MAX_TREE_NODES:1000}
     max-summary-characters: ${MAX_SUMMARY_CHARACTERS:120000}
+    summary-group-characters: ${SUMMARY_GROUP_CHARACTERS:20000}
+  concurrency:
+    repository-downloads: ${REPOSITORY_DOWNLOAD_THREADS:6}
+    local-ai: ${LOCAL_AI_THREADS:2}
 
 logging:
   level:

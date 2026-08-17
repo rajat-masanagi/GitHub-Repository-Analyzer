@@ -10,7 +10,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 class GithubRepositoryClientTest {
-    private final GithubRepositoryClient client = new GithubRepositoryClient(null, null, 3, 1_000, 2_000, 100);
+    private final GithubRepositoryClient client =
+            new GithubRepositoryClient(null, null, 3, 1_000, 2_000, 100, 6, Runnable::run);
 
     @Test
     void normalizesCanonicalRepositoryUrls() {

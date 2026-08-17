@@ -11,6 +11,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutionException;
 import java.util.function.Supplier;
 
 import tools.jackson.databind.JsonNode;
@@ -51,6 +54,8 @@ public class GithubRepositoryClient {
     private final int maxFileBytes;
     private final int maxTotalBytes;
     private final int maxTreeNodes;
+    private final int downloadThreads;
+    private final Executor downloadExecutor;
 
     public GithubRepositoryClient(
             @Qualifier("githubRestClient") RestClient api,
@@ -58,13 +63,20 @@ public class GithubRepositoryClient {
             @Value("${app.ingestion.max-files:50}") int maxFiles,
             @Value("${app.ingestion.max-file-bytes:65536}") int maxFileBytes,
             @Value("${app.ingestion.max-total-bytes:524288}") int maxTotalBytes,
-            @Value("${app.ingestion.max-tree-nodes:1000}") int maxTreeNodes) {
+            @Value("${app.ingestion.max-tree-nodes:1000}") int maxTreeNodes,
+            @Value("${app.concurrency.repository-downloads:6}") int downloadThreads,
+            @Qualifier("repositoryDownloadExecutor") Executor downloadExecutor) {
         this.api = api;
         this.raw = raw;
         this.maxFiles = maxFiles;
         this.maxFileBytes = maxFileBytes;
         this.maxTotalBytes = maxTotalBytes;
         this.maxTreeNodes = maxTreeNodes;
+        if (downloadThreads < 1) {
+            throw new IllegalArgumentException("Repository download thread count must be at least one");
+        }
+        this.downloadThreads = downloadThreads;
+        this.downloadExecutor = downloadExecutor;
     }
 
     public RepositoryRef normalize(String repositoryUrl) {
@@ -129,34 +141,80 @@ public class GithubRepositoryClient {
         languages.forEachEntry((name, bytes) -> languageBytes.put(name, bytes.asLong()));
 
         Selection selection = selectFiles(fullTree);
-        List<SourceFile> files = new ArrayList<>();
         Map<String, Integer> skipped = new LinkedHashMap<>(selection.skippedByReason());
+        List<SourceFile> files = new ArrayList<>();
         int totalBytes = 0;
-        for (FlatTreeEntry candidate : selection.candidates()) {
+        int candidateIndex = 0;
+        while (candidateIndex < selection.candidates().size()) {
             if (files.size() >= maxFiles) {
-                increment(skipped, "file limit");
+                for (; candidateIndex < selection.candidates().size(); candidateIndex++) {
+                    increment(skipped, "file limit");
+                }
+                break;
+            }
+
+            List<FlatTreeEntry> wave = new ArrayList<>(downloadThreads);
+            long projectedBytes = totalBytes;
+            while (candidateIndex < selection.candidates().size()
+                    && wave.size() < downloadThreads
+                    && files.size() + wave.size() < maxFiles) {
+                FlatTreeEntry candidate = selection.candidates().get(candidateIndex);
+                if (projectedBytes + candidate.size() > maxTotalBytes) {
+                    if (!wave.isEmpty()) {
+                        break;
+                    }
+                    increment(skipped, "total byte limit");
+                    candidateIndex++;
+                    continue;
+                }
+                wave.add(candidate);
+                projectedBytes += candidate.size();
+                candidateIndex++;
+            }
+            if (wave.isEmpty()) {
                 continue;
             }
-            if (totalBytes + candidate.size() > maxTotalBytes) {
-                increment(skipped, "total byte limit");
-                continue;
+
+            List<CompletableFuture<DownloadedFile>> downloads = wave.stream()
+                    .map(candidate -> CompletableFuture.supplyAsync(
+                            () -> new DownloadedFile(candidate, getRaw(ref, commitSha, candidate.path())),
+                            downloadExecutor))
+                    .toList();
+            try {
+                for (CompletableFuture<DownloadedFile> download : downloads) {
+                    DownloadedFile downloaded = download.get();
+                FlatTreeEntry candidate = downloaded.candidate();
+                byte[] content = downloaded.content();
+                    if (content.length > maxFileBytes) {
+                        increment(skipped, "oversized or empty file");
+                        continue;
+                    }
+                    if (totalBytes + content.length > maxTotalBytes) {
+                        increment(skipped, "total byte limit");
+                        continue;
+                    }
+                    if (!isProbablyText(content)) {
+                        increment(skipped, "binary or invalid text");
+                        continue;
+                    }
+                    String text = new String(content, StandardCharsets.UTF_8);
+                    files.add(new SourceFile(candidate.path(), languageFor(candidate.path()), text, content.length));
+                    totalBytes += content.length;
+                }
             }
-            byte[] content = getRaw(ref, commitSha, candidate.path());
-            if (content.length > maxFileBytes) {
-                increment(skipped, "oversized or empty file");
-                continue;
+            catch (InterruptedException exception) {
+                downloads.forEach(future -> future.cancel(true));
+                Thread.currentThread().interrupt();
+                throw new ApiException(503, "UPSTREAM_UNAVAILABLE", "Repository analysis was interrupted.");
             }
-            if (totalBytes + content.length > maxTotalBytes) {
-                increment(skipped, "total byte limit");
-                continue;
+            catch (ExecutionException exception) {
+                downloads.forEach(future -> future.cancel(true));
+                Throwable cause = exception.getCause();
+                if (cause instanceof RuntimeException runtime) {
+                    throw runtime;
+                }
+                throw new ApiException(502, "GITHUB_UNAVAILABLE", "GitHub could not be reached. Please try again.");
             }
-            if (!isProbablyText(content)) {
-                increment(skipped, "binary or invalid text");
-                continue;
-            }
-            String text = new String(content, StandardCharsets.UTF_8);
-            files.add(new SourceFile(candidate.path(), languageFor(candidate.path()), text, content.length));
-            totalBytes += content.length;
         }
 
         List<FlatTreeEntry> displayTree = fullTree.stream()
@@ -265,9 +323,15 @@ public class GithubRepositoryClient {
             return new ApiException(404, "REPOSITORY_NOT_FOUND",
                     "The public repository could not be found. Check the URL and repository visibility.");
         }
-        if (status == 403 || status == 429) {
+        String remaining = exception.getResponseHeaders() == null
+                ? null : exception.getResponseHeaders().getFirst("X-RateLimit-Remaining");
+        if (status == 429 || "0".equals(remaining)) {
             return new ApiException(429, "GITHUB_RATE_LIMITED",
                     "GitHub's API rate limit was reached. Configure a server-side GitHub token or try later.");
+        }
+        if (status == 403) {
+            return new ApiException(403, "GITHUB_FORBIDDEN",
+                    "GitHub rejected this request. Check that GITHUB_TOKEN is loaded and has read access to the repository.");
         }
         return new ApiException(502, "GITHUB_UNAVAILABLE", "GitHub could not be reached. Please try again.");
     }
@@ -383,6 +447,9 @@ public class GithubRepositoryClient {
     }
 
     public record SourceFile(String path, String language, String content, int bytes) {
+    }
+
+    private record DownloadedFile(FlatTreeEntry candidate, byte[] content) {
     }
 
     public record RepositoryData(

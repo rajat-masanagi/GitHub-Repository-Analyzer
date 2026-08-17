@@ -94,7 +94,7 @@ public class RepositoryAnalysisService {
 
     private void run(JobState job) {
         try {
-            job.update(ApiModels.JobStatus.FETCHING, 15, "Reading repository metadata and important files");
+            job.update(ApiModels.JobStatus.FETCHING, 15, "Reading repository metadata and important files in parallel");
             GithubRepositoryClient.RepositoryData data = github.load(job.ref);
             job.data = data;
             String cacheKey = data.ref().key() + "@" + data.commitSha();
@@ -106,10 +106,10 @@ public class RepositoryAnalysisService {
             }
 
             expireOlderCommits(data.ref().key(), data.commitSha(), job.id);
-            job.update(ApiModels.JobStatus.INDEXING, 48, "Building the repository search index");
+            job.update(ApiModels.JobStatus.INDEXING, 48, "Building the repository search index in parallel");
             ai.replaceRepositoryIndex(data);
 
-            job.update(ApiModels.JobStatus.SUMMARIZING, 76, "Turning the codebase into a clear explanation");
+            job.update(ApiModels.JobStatus.SUMMARIZING, 76, "Analyzing repository file groups with the local model");
             ApiModels.AiNarrative narrative = ai.analyze(data);
             ApiModels.AnalysisResult result = assemble(data, narrative);
             analyses.put(cacheKey, new CachedAnalysis(result, data));

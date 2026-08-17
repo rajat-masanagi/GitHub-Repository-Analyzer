@@ -31,13 +31,13 @@ flowchart LR
     UI -->|POST /api/analyses| API[Spring Boot API]
     API --> Job[Analysis orchestrator\nasync job + cache]
     Job --> GH[GitHub API\nmetadata, tree, files]
-    Job --> AI[Gemini\nstructured summary]
-    Job --> Embed[Gemini embeddings]
+    Job --> AI[Ollama\nparallel local summaries]
+    Job --> Embed[Ollama local embeddings]
     Embed --> Vec[Pinecone\nrepository-scoped vectors]
     UI -->|POST /chat| API
     API --> Retrieve[Top-k retrieval\ncommit + repository filter]
     Retrieve --> Vec
-    Retrieve --> Chat[Gemini grounded answer\nwith source links]
+    Retrieve --> Chat[Ollama grounded answer\nwith source links]
     Chat --> UI
 ```
 
@@ -46,9 +46,9 @@ flowchart LR
 1. The browser submits a public GitHub URL.
 2. Spring Boot validates the URL and creates a short-lived analysis job.
 3. The GitHub adapter reads repository metadata, the recursive tree, and a focused set of text files.
-4. Gemini produces structured explanations; embeddings are written to Pinecone under the repository and commit key.
+4. Ollama analyzes bounded file groups in parallel; local embeddings are written to Pinecone under the repository and commit key.
 5. The UI polls job status and renders the overview, folder tree, language chart, architecture graph, and evidence links.
-6. Chat retrieves only matching chunks for that repository and commit before asking Gemini to answer.
+6. Chat retrieves only matching chunks for that repository and commit before asking the local Ollama model to answer.
 
 ### Backend boundaries
 
@@ -57,7 +57,7 @@ dev.repoatlas.analyzer
 ├── api/       HTTP endpoints, contracts, errors, rate limiting
 ├── analysis/  job lifecycle, caching, deduplication, result assembly
 ├── github/    URL validation, GitHub API access, focused ingestion
-├── ai/        Gemini prompts, embeddings, Pinecone retrieval, citations
+├── ai/        Ollama prompts, parallel local inference, Pinecone retrieval, citations
 └── config/    HTTP clients, CORS, executors, provider configuration
 ```
 
@@ -65,7 +65,7 @@ dev.repoatlas.analyzer
 
 - **Frontend:** React 19, TypeScript, Vite, React Flow, Recharts, React Markdown, Lucide
 - **Backend:** Java 21, Spring Boot 4.1, Spring AI 2.0, Caffeine
-- **AI and retrieval:** Gemini 3.5 Flash, Gemini Embedding 2, Pinecone (768 dimensions, cosine)
+- **AI and retrieval:** Ollama, Qwen 2.5 3B Instruct, Nomic Embed Text v1.5, Pinecone (768 dimensions, cosine)
 - **Testing:** Vitest and Testing Library, Playwright, JUnit
 
 ## Run locally
@@ -74,9 +74,16 @@ dev.repoatlas.analyzer
 
 - Java 21 and Maven 3.9+
 - Node.js 20+
-- A Google AI Studio key
+- Ollama 0.2.8+ with `qwen2.5:3b-instruct` and `nomic-embed-text:v1.5`
 - A Pinecone index with 768 dimensions and cosine distance
 - A GitHub token with read access to public repositories (recommended for rate limits)
+
+Install the local models once:
+
+```powershell
+ollama pull qwen2.5:3b-instruct
+ollama pull nomic-embed-text:v1.5
+```
 
 ### Configure secrets
 
@@ -87,13 +94,19 @@ Copy-Item .env.example .env
 ```
 
 ```properties
-GOOGLE_API_KEY=your-google-key
 GITHUB_TOKEN=your-github-token
 PINECONE_API_KEY=your-pinecone-key
 PINECONE_INDEX_NAME=repo-atlas
+OLLAMA_BASE_URL=http://localhost:11434
+OLLAMA_CHAT_MODEL=qwen2.5:3b-instruct
+OLLAMA_EMBEDDING_MODEL=nomic-embed-text:v1.5
 ```
 
 `.env` is ignored by Git and must never be committed. Provider keys stay server-side; do not put them in the React app or screenshots.
+
+For the balanced local profile, set `OLLAMA_NUM_PARALLEL=2`, `OLLAMA_MAX_LOADED_MODELS=2`, and
+`OLLAMA_FLASH_ATTENTION=1` in the Ollama service environment, then restart Ollama. The application uses six bounded
+GitHub download threads and two bounded local-AI/indexing threads by default; both values can be overridden in `.env`.
 
 ### Start the app
 
@@ -108,7 +121,7 @@ Frontend, in a second terminal:
 
 ```powershell
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
